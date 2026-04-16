@@ -1,0 +1,89 @@
+name: Multi-Env Deployment Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+env:
+  IMAGE_NAME: devops-app
+
+jobs:
+
+  # 🔹 1. Build & Push Docker Image
+  build:
+    runs-on: ubuntu-latest
+
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: meta
+        run: echo "tag=${GITHUB_SHA}" >> $GITHUB_OUTPUT
+
+      - name: Login to DockerHub
+        run: echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+
+      - name: Build image
+        run: docker build -t ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }} .
+
+      - name: Push image
+        run: docker push ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.tag }}
+
+  # 🔹 2. Deploy to DEV (AUTO)
+  deploy-dev:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: dev
+
+    steps:
+      - name: Deploy to DEV
+        run: |
+          echo "Deploying to DEV..."
+          echo "docker pull ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${{ needs.build.outputs.image_tag }}"
+
+      - name: Notify Slack (DEV done)
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"✅ DEV deployment completed. Ready for STAGE approval."}' \
+          ${{ secrets.SLACK_WEBHOOK }}
+
+  # 🔹 3. Deploy to STAGE (MANUAL APPROVAL)
+  deploy-stage:
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    environment: stage   # 👈 requires approval in GitHub
+
+    steps:
+      - name: Deploy to STAGE
+        run: |
+          echo "Deploying to STAGE..."
+          echo "docker pull ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${{ needs.build.outputs.image_tag }}"
+
+      - name: Notify Slack (STAGE done)
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"🚀 STAGE deployment completed. Approve for PROD."}' \
+          ${{ secrets.SLACK_WEBHOOK }}
+
+  # 🔹 4. Deploy to PROD (MANUAL APPROVAL)
+  deploy-prod:
+    needs: deploy-stage
+    runs-on: ubuntu-latest
+    environment: prod   # 👈 requires approval
+
+    steps:
+      - name: Deploy to PROD
+        run: |
+          echo "Deploying to PROD..."
+          echo "docker pull ${{ secrets.DOCKER_USERNAME }}/${{ env.IMAGE_NAME }}:${{ needs.build.outputs.image_tag }}"
+
+      - name: Notify Slack (PROD done)
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+          --data '{"text":"🔥 PROD deployment SUCCESSFUL"}' \
+          ${{ secrets.SLACK_WEBHOOK }}
